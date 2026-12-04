@@ -1,0 +1,17 @@
+node_modules/
+*.log
+.DS_Store
+__pycache__/
+*.pyc
+
+# Local environments, credentials, and generated reports.
+.env
+.env.*
+!.env.example
+.venv/
+.venv-*/
+cookies.json
+coverage/
+htmlcov/
+.coverage
+dist/

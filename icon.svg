@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" role="img" aria-labelledby="title description">
+  <title id="title">Note digest</title>
+  <desc id="description">A selected note with a delivery arrow</desc>
+  <rect width="64" height="64" rx="16" fill="#242038"/>
+  <path d="M18 13h23a5 5 0 0 1 5 5v26a5 5 0 0 1-5 5H18a5 5 0 0 1-5-5V18a5 5 0 0 1 5-5Z" fill="#fffcf5"/>
+  <path d="M22 24h15M22 31h15M22 38h8" fill="none" stroke="#a29ab9" stroke-width="3" stroke-linecap="round"/>
+  <path d="m36 42 6 6 12-15" fill="none" stroke="#242038" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="m36 42 6 6 12-15" fill="none" stroke="#ff6b81" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
