@@ -1,6 +1,6 @@
 # Bundle entry template. The package manager installs and selects this bundle;
 # do not paste package-local paths into a profile's global patch file.
-# This scaffold is intentionally inert and makes no network requests.
+# Empty config leaves model tools and periodic runs disabled.
 - insert:
     - id: dsh-xhs-digest
       name: 'dsh-xhs-digest'

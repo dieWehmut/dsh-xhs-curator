@@ -1,0 +1,12 @@
+{
+  "all": true,
+  "include": ["index.js", "lib/*.mjs"],
+  "reporter": ["text", "lcov"],
+  "reports-dir": "coverage/js",
+  "temp-directory": "coverage/.v8",
+  "check-coverage": true,
+  "lines": 85,
+  "statements": 85,
+  "branches": 75,
+  "functions": 85
+}

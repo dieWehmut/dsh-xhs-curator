@@ -1,0 +1,11 @@
+[tool.black]
+target-version = ["py311"]
+
+[tool.coverage.run]
+branch = true
+source = ["lib"]
+data_file = "coverage/.coverage"
+
+[tool.coverage.report]
+fail_under = 85
+show_missing = true

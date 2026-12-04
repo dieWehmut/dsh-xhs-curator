@@ -10,8 +10,15 @@ __pycache__/
 !.env.example
 .venv/
 .venv-*/
+cookie.json
 cookies.json
+qrcode.png
+digest-state.json
+.npm-cache/
+.xhs-test-*/
 coverage/
 htmlcov/
 .coverage
 dist/
+*.tgz
+unit-node-report.txt

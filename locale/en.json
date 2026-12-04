@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Xiaohongshu digest",
-    "description": "Project scaffold for future Xiaohongshu note selection and OneBot delivery. The current entry is inert: crawling, login, LLM selection and sending are not implemented yet."
+    "description": "Xiaohongshu note selection and optional OneBot delivery. Bring a compatible adapter; tool exposure and scheduling are off by default."
   }
 }
