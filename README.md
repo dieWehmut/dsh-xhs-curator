@@ -56,7 +56,7 @@ llm:
 以下仅演示本地开发入口，不要填入生产 profile：
 
 ```sh
-export DSH_DIGEST_DELIVERY_MODULE="$(node -e "process.stdout.write(require('node:url').pathToFileURL('/absolute/path/to/dsh-digest-delivery/index.js').href)")"
+export DSH_DIGEST_DELIVERY_MODULE="$(node -e "process.stdout.write(require('node:url').pathToFileURL('/absolute/path/to/dsh-digest-delivery/src/index.js').href)")"
 ```
 
 ## 工具与安全边界
