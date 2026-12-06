@@ -45,7 +45,7 @@ assignees: ''
 ```yaml
 # 请提供相关的配置信息（注意脱敏）
 enabled: true
-sharedRoot: /root/.dsh/shared-memory
+sharedRoot: /path/to/shared-root
 # ...
 ```
 
