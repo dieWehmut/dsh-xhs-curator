@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
-import { createServer } from 'node:http';
 import { join } from 'node:path';
 import test from 'node:test';
 import { normalizeConfig } from '../../lib/config.mjs';
 import { createDigestService, executeWithInput, fetchNotes } from '../../lib/index.mjs';
 import { OneBotPublisher } from '../../lib/publisher.mjs';
+import { jsonBody, localServer as createLocalServer, memoryFetch, reply } from '../helpers/http.mjs';
+import { testPdf } from '../helpers/pdf.mjs';
 import { temporaryDirectory } from '../helpers/temp.mjs';
 
 const NOTES = [
@@ -15,32 +16,8 @@ const NOTES = [
 ];
 
 async function localServer(t, handler) {
-  const server = createServer((request, response) => {
-    Promise.resolve(handler(request, response)).catch((error) => response.destroy(error));
-  });
-  await new Promise((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => {
-      server.off('error', reject);
-      resolve();
-    });
-  });
-  t.after(() => new Promise((resolve) => {
-    server.close(resolve);
-    server.closeAllConnections();
-  }));
-  return `http://127.0.0.1:${server.address().port}`;
-}
-
-async function jsonBody(request) {
-  let body = '';
-  for await (const chunk of request) body += chunk;
-  return JSON.parse(body);
-}
-
-function reply(response, status, body) {
-  response.writeHead(status, { 'content-type': 'application/json' });
-  response.end(JSON.stringify(body));
+  const server = await createLocalServer(t, handler);
+  return server;
 }
 
 async function fixture(t, urls) {
@@ -52,14 +29,14 @@ async function fixture(t, urls) {
     keywordDelayMs: 0,
     timeoutMs: 1500,
     onebot: {
-      baseUrl: urls.qq,
+      baseUrl: urls.qq.baseUrl,
       token: 'local-onebot-token',
       groupId: '123456',
       senderId: '424242',
       timeoutMs: 2000,
     },
     llm: {
-      url: `${urls.llm}/chat/completions`,
+      url: `${urls.llm.baseUrl}/chat/completions`,
       key: 'local-llm-key',
       model: 'integration-model',
       timeoutMs: 2000,
@@ -68,30 +45,32 @@ async function fixture(t, urls) {
   return { directory, config };
 }
 
-/** Real execFile + stdin/stdout protocol, with a local crawler replacing XHS. */
+/** Real execFile + stdin/stdout protocol, with a local Python crawler replacing XHS. */
 async function fakeCrawler(t, { requestFile, mode = () => 'ok' }) {
   const directory = await temporaryDirectory(t);
-  const script = join(directory, 'crawler.mjs');
-  await writeFile(script, `import { appendFileSync } from 'node:fs';
-let input = '';
-for await (const chunk of process.stdin) input += chunk;
-const request = JSON.parse(input);
-appendFileSync(${JSON.stringify(requestFile)}, JSON.stringify(request) + '\\n');
-const notes = ${JSON.stringify(NOTES)};
-const mode = process.env.XHS_TEST_CRAWLER_MODE;
-if (mode === 'failure') {
-  process.stdout.write(JSON.stringify({ ok: false, error: { code: 'COOKIE_INVALID', message: 'simulated crawler cookie expired' } }));
-  process.exitCode = 2;
-} else if (mode === 'hang') {
-  appendFileSync(${JSON.stringify(requestFile + '.pid')}, String(process.pid));
-  setInterval(() => {}, 1000);
-} else {
-  process.stdout.write(JSON.stringify({ ok: true, notes: [...notes, notes[0]] }));
-}
+  const script = join(directory, 'crawler.py');
+  await writeFile(script, `import json
+import os
+import sys
+import time
+
+with open(${JSON.stringify(requestFile)}, 'a', encoding='utf-8') as requests:
+    requests.write(json.dumps(json.load(sys.stdin)) + '\\n')
+notes = ${JSON.stringify(NOTES)}
+mode = os.environ['XHS_TEST_CRAWLER_MODE']
+if mode == 'failure':
+    print(json.dumps({'ok': False, 'error': {'code': 'COOKIE_INVALID', 'message': 'simulated crawler cookie expired'}}))
+    raise SystemExit(2)
+if mode == 'hang':
+    with open(${JSON.stringify(requestFile + '.pid')}, 'a', encoding='utf-8') as pid_file:
+        pid_file.write(str(os.getpid()))
+    while True:
+        time.sleep(1)
+print(json.dumps({'ok': True, 'notes': notes + [notes[0]]}))
 `);
   return {
-    pythonBin: process.execPath,
-    execute: (binary, _args, options) => executeWithInput(binary, [script], {
+    pythonBin: 'python3',
+    execute: (binary, args, options) => executeWithInput(binary, [...args.slice(0, -1), script], {
       ...options,
       env: { ...options.env, XHS_TEST_CRAWLER_MODE: mode() },
     }),
@@ -119,7 +98,8 @@ test('synthetic crawler subprocess -> mock LLM and OneBot HTTP, with alias and d
   const crawler = await fakeCrawler(t, { requestFile: join(directory, 'crawler-requests.jsonl') });
   const service = createDigestService({ ...config, pythonBin: crawler.pythonBin }, {
     execute: crawler.execute,
-    publisher: new OneBotPublisher(config.onebot),
+    publisher: new OneBotPublisher({ ...config.onebot, fetch: qq.fetch }),
+    llmFetch: llm.fetch,
   });
 
   const first = await service.run();
@@ -173,7 +153,7 @@ test('QQ transport failure leaves state uncommitted and a retry publishes fresh 
     await jsonBody(request);
     if (request.url === '/get_login_info') {
       if (!qqAvailable) {
-        request.socket.destroy();
+        (request.socket || response).destroy(new TypeError('synthetic connection reset'));
         return;
       }
       reply(response, 200, { retcode: 0, status: 'ok', data: { user_id: 424242 } });
@@ -185,7 +165,8 @@ test('QQ transport failure leaves state uncommitted and a retry publishes fresh 
   const { config } = await fixture(t, { llm, qq });
   const dependencies = {
     fetchNotes: async () => NOTES,
-    publisher: new OneBotPublisher(config.onebot),
+    publisher: new OneBotPublisher({ ...config.onebot, fetch: qq.fetch }),
+    llmFetch: llm.fetch,
   };
   await assert.rejects(createDigestService(config, dependencies).run(), (error) => {
     assert.equal(error.code, 'PUBLISH_FAILED');
@@ -224,7 +205,7 @@ test('LLM outage uses deterministic order and still completes delivery', async (
   const warnings = [];
   const result = await createDigestService(config, {
     fetchNotes: async () => NOTES,
-    publisher: new OneBotPublisher(config.onebot),
+    publisher: new OneBotPublisher({ ...config.onebot, fetch: qq.fetch }),
     logger: { warn: (...args) => warnings.push(args.join(' ')) },
   }).run();
   assert.equal(result.ok, true);
@@ -269,4 +250,62 @@ test('crawler stdin is closed and timeout reaps a hung child', { timeout: 4000 }
   const pid = Number(await readFile(requestFile + '.pid', 'utf8'));
   assert.ok(Number.isSafeInteger(pid) && pid > 0, 'child confirms it parsed the complete JSON request');
   assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+});
+
+test('PDF mode renders and uploads through the shared contract, retrying only transient responses', async (t) => {
+  const directory = await temporaryDirectory(t);
+  const modulePath = join(directory, 'delivery.mjs');
+  await writeFile(modulePath, `
+    import assert from 'node:assert/strict';
+    import { testPdf } from "file:///root/dsh%E5%B7%A5%E4%BD%9C%E5%8C%BA/dsh-xhs-curator/tests/helpers/pdf.mjs";
+    export function formatDigestText(digest) { return digest.title; }
+    export async function renderPdfBuffer(digest) {
+      assert.equal(arguments.length, 1);
+      if (!digest.items.every((item) => item.url && item.publishedAt && item.source)) throw new Error('invalid digest');
+      return testPdf();
+    }
+    export async function deliverDigest(digest, options) {
+      if (typeof options.signal?.throwIfAborted === 'function') options.signal.throwIfAborted();
+      assert.deepEqual(options.pdf, testPdf());
+      for (let attempt = 1; ; attempt += 1) {
+        const response = await options.transport({ url: options.endpoint + '/upload_group_file' }, {
+          method: 'POST',
+          body: JSON.stringify({ group_id: options.groupId, file: 'data:application/pdf;base64,' + options.pdf.toString('base64'), name: digest.title + '.pdf' }),
+        });
+        if (response.ok) return { ok: true, attempts: attempt };
+        if (attempt >= options.maxAttempts) throw new Error('upload failed');
+      }
+    }
+  `);
+  const { pathToFileURL } = await import('node:url');
+  process.env.DSH_DIGEST_DELIVERY_MODULE = pathToFileURL(modulePath).href;
+  t.after(() => delete process.env.DSH_DIGEST_DELIVERY_MODULE);
+  let attempts = 0;
+  let uploadedPdf;
+  const fetch = memoryFetch(async (request, response) => {
+    attempts += 1;
+    let body = '';
+    for await (const chunk of request) body += chunk;
+    const upload = JSON.parse(body);
+    assert.equal(upload.group_id, '123456');
+    assert.equal(upload.name, '小红书精选日报 2026-12-06.pdf');
+    uploadedPdf = Buffer.from(upload.file.replace('data:application/pdf;base64,', ''), 'base64');
+    assert.deepEqual(uploadedPdf, testPdf());
+    reply(response, attempts < 3 ? 503 : 200, { retcode: 0, status: 'ok', data: {} });
+  });
+  const config = normalizeConfig({
+    statePath: join(directory, 'state.json'),
+    onebot: { mode: 'pdf', groupId: 123456, maxAttempts: 3, retryDelayMs: 0 },
+  });
+  const result = await createDigestService(config, {
+    fetchNotes: async () => NOTES,
+    selectNotes: async (notes) => notes,
+    onebotFetch: fetch,
+    now: () => new Date('2026-12-06T08:00:00Z'),
+  }).run();
+  assert.equal(result.ok, true);
+  assert.equal(result.mode, 'pdf');
+  assert.equal(attempts, 3);
+  assert.deepEqual(uploadedPdf, testPdf());
+  assert.equal(JSON.parse(await readFile(config.statePath, 'utf8')).sent.length, 3);
 });

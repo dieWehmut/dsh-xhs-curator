@@ -1,4 +1,4 @@
-# dsh-xhs-digest
+# dsh-xhs-curator
 
 DeepSeek Harness（DSH）Host 插件：查找小红书公开笔记、按日去重、按需精选，并可将结果投递到一个 OneBot 群聊或私聊目标。
 
@@ -23,6 +23,7 @@ llm:
   keyEnv: XHS_DIGEST_LLM_KEY
 # 只有明确需要发送时，再配置可信网关、凭证引用和单一目标。
 # onebot:
+#   mode: text # 默认合并转发文本；pdf 需要 dsh-digest-delivery
 #   baseUrl: https://trusted-gateway.example
 #   tokenEnv: XHS_DIGEST_ONEBOT_TOKEN
 #   groupId: '示意群号，替换为已获授权的目标'
@@ -38,10 +39,24 @@ llm:
 | `keywords`, `fetchPerKeyword`, `selectCount` | `['AI', '人工智能', '大模型']`，每词 `12` 条候选，最多精选 `5` 条。 |
 | `noteTime`, `sortType` | 适配器枚举 `0..3`（默认 `2`，`0` 不筛时间）、`0..4`（默认 `1`）；只接受整数。 |
 | `keywordDelayMs`, `timeoutMs`, `loginTimeoutSeconds` | 词间等待 `2000` ms（`0` 不等待），查询子进程超时 `120000` ms，扫码窗口 `180` s。省略取默认，显式 `null` 不合法。 |
+| `onebot.mode` | `text`（默认），复用现有 OneBot 合并转发节点；`pdf` 通过共享包 `dsh-digest-delivery` 生成并投递 PDF。仅支持这两个值。 |
 | `onebot` | `baseUrl` 默认 `http://127.0.0.1:3000`；投递前必须选择 `groupId` / `userId` 之一。`tokenEnv` 可选，仅为凭证引用；`timeoutMs` 默认 `10000`，`maxNodes` 默认 `90`。 |
 | `llm` | 可选：`url` 默认 `https://api.deepseek.com/chat/completions`，`model` 默认 `deepseek-v4-flash`，`timeoutMs` 默认 `60000`，可设 `prompt`。提供 `keyEnv` 引用后，候选公开笔记摘要才会发送给配置的 LLM 服务；不可用时按原顺序精选。 |
 
 通过 Host Credentials 配置 `onebot.tokenEnv` / `llm.keyEnv` 对应的凭证；每次操作即时解析。不接受 `onebot.token` / `llm.key` 明文配置，也不允许在 HTTP URL 用户信息、查询串、片段中内嵌凭证；受信任的远程服务应使用 HTTPS。配置了 OneBot 凭证引用但解析不到时不投递。
+
+### text / pdf 投递
+
+- `text` 是默认模式，完全沿用 `lib/publisher.mjs` 的合并转发文本、分批评分和请求格式；该分支不加载共享包。
+- `pdf` 先把日报映射为 `{ title, source, generatedAt, items: [{ title, source, publishedAt, summary, url }] }`，再通过动态 `import('dsh-digest-delivery')` 调用 `renderPdfBuffer(digest)` 生成 Buffer，并把 `options.pdf` 连同网关、目标和超时交给 `deliverDigest(digest, options)`；不传递 `outputPath`。共享包负责实际 PDF 渲染和群/私聊上传；它不会自动安装，请在隔离环境审计并安装受信任版本。
+- 未发布共享包的本地开发可将 `DSH_DIGEST_DELIVERY_MODULE` 设为实现入口的 **本地 `file:` URL**（绝对路径请用 `pathToFileURL` 转换），仅 PDF 模式读取该变量。缺失或导出不符合约定时返回明确的 `PUBLISH_FAILED`；`text` 不受影响。文件 URL 指向的模块与 Host 同权限，不能使用不可信代码。
+- PDF 生成或上传失败会拒绝本次日报操作，不写入去重成功状态；重试可能重复已实际送达的内容。共享包的 `formatDigestText` 也作为接口契约检查项，但默认文本仍由本仓库原有 publisher 生成。
+
+以下仅演示本地开发入口，不要填入生产 profile：
+
+```sh
+export DSH_DIGEST_DELIVERY_MODULE="$(node -e "process.stdout.write(require('node:url').pathToFileURL('/absolute/path/to/dsh-digest-delivery/index.js').href)")"
+```
 
 ## 工具与安全边界
 

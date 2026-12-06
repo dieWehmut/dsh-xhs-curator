@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 // Independent equality check: a widened package.json `files` entry cannot hide a leak.
 const allowed = [
   'CHANGELOG.md', 'LICENSE', 'README.md', 'cordis.patch.yml', 'icon.svg', 'index.js',
-  'lib/config.mjs', 'lib/errors.mjs', 'lib/fetch.py', 'lib/host.mjs', 'lib/index.mjs',
+  'lib/config.mjs', 'lib/delivery.mjs', 'lib/errors.mjs', 'lib/fetch.py', 'lib/host.mjs', 'lib/index.mjs',
   'lib/login.py', 'lib/publisher.mjs', 'lib/selector.mjs', 'lib/state.mjs',
   'locale/en.json', 'locale/zh.json', 'package.json',
 ];

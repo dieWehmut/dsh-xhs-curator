@@ -1,6 +1,14 @@
 {
-  "name": "dsh-xhs-digest",
+  "name": "dsh-xhs-curator",
   "version": "0.1.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/dieWehmut/dsh-xhs-curator.git"
+  },
+  "bugs": {
+    "url": "https://github.com/dieWehmut/dsh-xhs-curator/issues"
+  },
+  "homepage": "https://github.com/dieWehmut/dsh-xhs-curator#readme",
   "description": "Xiaohongshu note selection and opt-in OneBot delivery for DeepSeek Harness.",
   "type": "module",
   "main": "./index.js",
@@ -13,7 +21,7 @@
   },
   "files": [
     "index.js",
-    "lib/config.mjs",
+    "lib/config.mjs", "lib/delivery.mjs",
     "lib/errors.mjs",
     "lib/fetch.py",
     "lib/host.mjs",

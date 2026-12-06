@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Xiaohongshu digest",
-    "description": "Xiaohongshu note selection and optional OneBot delivery. Bring a compatible adapter; tool exposure and scheduling are off by default."
+    "description": "Xiaohongshu note selection and OneBot delivery in text (forward) or pdf mode. Bring a compatible adapter; tool exposure and scheduling are off by default."
   }
 }

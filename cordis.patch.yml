@@ -1,7 +1,8 @@
 # Bundle entry template. The package manager installs and selects this bundle;
 # do not paste package-local paths into a profile's global patch file.
 # Empty config leaves model tools and periodic runs disabled.
+# onebot.mode: "text" (default, forward nodes) or "pdf" (requires dsh-digest-delivery).
 - insert:
-    - id: dsh-xhs-digest
-      name: 'dsh-xhs-digest'
+    - id: dsh-xhs-curator
+      name: 'dsh-xhs-curator'
       config: {}

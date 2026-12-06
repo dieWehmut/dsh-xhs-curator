@@ -4,7 +4,7 @@ import test from 'node:test';
 import { apply, Config, inject, name } from '../../index.js';
 
 test('Host entry is importable, validates config and mounts no exposed resources by default', async () => {
-  assert.equal(name, 'dsh-xhs-digest');
+  assert.equal(name, 'dsh-xhs-curator');
   assert.deepEqual(inject, ['tools', 'credentials']);
   const validate = Config['~standard'].validate;
   assert.match(validate({ keywordDelayMs: null }).issues[0].message, /keywordDelayMs/);
@@ -33,6 +33,6 @@ test('manifest and bundle patch agree on package identity', async () => {
   assert.equal(manifest.name, name);
   assert.equal(manifest.type, 'module');
   assert.equal(manifest.dsh.bundle.patch, './cordis.patch.yml');
-  assert.match(patch, /id: dsh-xhs-digest/);
-  assert.match(patch, /name: 'dsh-xhs-digest'/);
+  assert.match(patch, /id: dsh-xhs-curator/);
+  assert.match(patch, /name: 'dsh-xhs-curator'/);
 });
