@@ -126,6 +126,33 @@ def first_value(mapping: Mapping[str, Any], *keys: str, default: Any = "") -> An
     return default
 
 
+def cover_url(raw: Mapping[str, Any]) -> str:
+    """Return the first usable cover image URL, or an empty string."""
+    candidates: list[Any] = []
+    cover = raw.get("cover")
+    if isinstance(cover, Mapping):
+        candidates.append(cover.get("url_default"))
+        candidates.append(cover.get("urlDefault"))
+        candidates.append(cover.get("url"))
+        candidates.append(cover.get("url_pre"))
+    elif isinstance(cover, str):
+        candidates.append(cover)
+    for key in ("image_list", "imageList", "images"):
+        items = raw.get(key)
+        if not isinstance(items, (list, tuple)):
+            continue
+        for item in items:
+            if isinstance(item, Mapping):
+                candidates.append(first_value(item, "url_default", "urlDefault", "url"))
+            elif isinstance(item, str):
+                candidates.append(item)
+            break
+    for candidate in candidates:
+        if isinstance(candidate, str) and candidate.strip().lower().startswith(("http://", "https://")):
+            return candidate.strip()
+    return ""
+
+
 def scalar(value: Any) -> int | float | str:
     if isinstance(value, str) or type(value) is int:
         return value
@@ -159,6 +186,7 @@ def note_row(item: Mapping[str, Any], keyword: str) -> JSON | None:
             first_value(raw, "time", "last_update_time", "lastUpdateTime", default=0)
         ),
         "keyword": keyword,
+        "cover": cover_url(raw),
     }
 
 

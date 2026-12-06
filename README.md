@@ -23,7 +23,9 @@ llm:
   keyEnv: XHS_DIGEST_LLM_KEY
 # 只有明确需要发送时，再配置可信网关、凭证引用和单一目标。
 # onebot:
-#   mode: text # 默认合并转发文本；pdf 需要 dsh-digest-delivery
+#   mode: text # 默认合并转发文本；pdf 与 image 需要 dsh-digest-delivery
+#   imageWithText: false # image 模式下附带摘要文本
+#   imageTextAttached: false # true 时文本与图片同一条消息（默认先文本后图片）
 #   baseUrl: https://trusted-gateway.example
 #   tokenEnv: XHS_DIGEST_ONEBOT_TOKEN
 #   groupId: '示意群号，替换为已获授权的目标'
@@ -39,19 +41,23 @@ llm:
 | `keywords`, `fetchPerKeyword`, `selectCount` | `['AI', '人工智能', '大模型']`，每词 `12` 条候选，最多精选 `5` 条。 |
 | `noteTime`, `sortType` | 适配器枚举 `0..3`（默认 `2`，`0` 不筛时间）、`0..4`（默认 `1`）；只接受整数。 |
 | `keywordDelayMs`, `timeoutMs`, `loginTimeoutSeconds` | 词间等待 `2000` ms（`0` 不等待），查询子进程超时 `120000` ms，扫码窗口 `180` s。省略取默认，显式 `null` 不合法。 |
-| `onebot.mode` | `text`（默认），复用现有 OneBot 合并转发节点；`pdf` 通过共享包 `dsh-digest-delivery` 生成并投递 PDF。仅支持这两个值。 |
-| `onebot` | `baseUrl` 默认 `http://127.0.0.1:3000`；投递前必须选择 `groupId` / `userId` 之一。`tokenEnv` 可选，仅为凭证引用；`timeoutMs` 默认 `10000`，`maxNodes` 默认 `90`。 |
+| `onebot.mode` | `text`（默认），复用现有 OneBot 合并转发节点；`pdf` 通过共享包 `dsh-digest-delivery` 生成并投递 PDF；`image` 通过共享包投递 1 张封面图（封面优先）。仅支持这三个值。 |
+| `onebot` | `baseUrl` 默认 `http://127.0.0.1:3000`；投递前必须选择 `groupId` / `userId` 之一。`tokenEnv` 可选，仅为凭证引用；`timeoutMs` 默认 `10000`，`maxNodes` 默认 `90`。`imageWithText` 默认 `false`，`imageTextAttached` 默认 `false`，两者只影响 `image` 模式，且必须是布尔值。 |
 | `llm` | 可选：`url` 默认 `https://api.deepseek.com/chat/completions`，`model` 默认 `deepseek-v4-flash`，`timeoutMs` 默认 `60000`，可设 `prompt`。提供 `keyEnv` 引用后，候选公开笔记摘要才会发送给配置的 LLM 服务；不可用时按原顺序精选。 |
 
 通过 Host Credentials 配置 `onebot.tokenEnv` / `llm.keyEnv` 对应的凭证；每次操作即时解析。不接受 `onebot.token` / `llm.key` 明文配置，也不允许在 HTTP URL 用户信息、查询串、片段中内嵌凭证；受信任的远程服务应使用 HTTPS。配置了 OneBot 凭证引用但解析不到时不投递。
 
-### text / pdf 投递
+### text / pdf / image 投递
 
 - `text` 是默认模式，完全沿用 `lib/publisher.mjs` 的合并转发文本、分批评分和请求格式；该分支不加载共享包。
 - `text` 与共享包使用同一套 OneBot 响应校验：响应必须是带整数 `retcode` 的 JSON 对象且 `retcode` 为 `0`；`status` 为 `async`（异步受理，投递未确认，`ONEBOT_ASYNC_PENDING`）、缺少 `data` 或 `data` 为 `null`（`INVALID_ONEBOT_DATA`）、`retcode` 不是整数（`INVALID_RETCODE`）都会以 `PUBLISH_FAILED` 拒绝本次操作，不写入去重成功状态。
 - `pdf` 先把日报映射为 `{ title, source, generatedAt, items: [{ title, source, publishedAt, summary, url }] }`，再通过动态 `import('dsh-digest-delivery')` 调用 `renderPdfBuffer(digest)` 生成 Buffer，并把 `options.pdf` 连同网关、目标和超时交给 `deliverDigest(digest, options)`；不传递 `outputPath`。共享包负责实际 PDF 渲染和群/私聊上传；它不会自动安装，请在隔离环境审计并安装受信任版本。
-- 未发布共享包的本地开发可将 `DSH_DIGEST_DELIVERY_MODULE` 设为实现入口的 **本地 `file:` URL**（绝对路径请用 `pathToFileURL` 转换），仅 PDF 模式读取该变量。缺失或导出不符合约定时返回明确的 `PUBLISH_FAILED`；`text` 不受影响。文件 URL 指向的模块与 Host 同权限，不能使用不可信代码。
+- 未发布共享包的本地开发可将 `DSH_DIGEST_DELIVERY_MODULE` 设为实现入口的 **本地 `file:` URL**（绝对路径请用 `pathToFileURL` 转换），仅 PDF 与 image 模式读取该变量。缺失或导出不符合约定时返回明确的 `PUBLISH_FAILED`；`text` 不受影响。文件 URL 指向的模块与 Host 同权限，不能使用不可信代码。
 - PDF 生成或上传失败同样拒绝本次日报操作，不写入去重成功状态；重试可能重复已实际送达的内容。共享包的 `formatDigestText` 也作为接口契约检查项，但默认文本仍由本仓库原有 publisher 生成。
+- `image` 只发 1 张图：先按 `cover`（字符串，或对象内的 `url_default` / `urlDefault` / `url` / `url_pre`；也接受 `coverUrl` / `cover_url`）取封面 URL，封面优先，没有封面时返回 `null`。
+- 封面下载复用本插件既有 fetcher（`onebot.fetch`，可注入）与 `onebot.timeoutMs` 超时：只接受 `http` / `https`，校验 `content-type` 为 `image/*` 且魔数是 PNG / JPEG / GIF / WebP 之一，上限 5 MiB。任何失败（无封面、下载失败、非图片、超限）都写日志并退回 `text` 模式投递，不会让整轮日报失败。
+- 下载成功后调用 `deliverDigest(digest, { mode: 'image', image, imageFilename, imageText, imageTextMode, maxImageBytes })`：`imageWithText` 为 `true` 时把 `formatDigestText(digest)` 作为 `imageText` 传入，否则不传；`imageTextAttached` 为 `true` 时 `imageTextMode` 为 `attached`（文字作为图片前的 text segment，一次请求），否则为 `separate`（先发一条独立文本再发图，两次请求）。
+- `image` 的已读/去重语义与 `text` / `pdf` 完全一致：只有共享包返回 `ok === true` 且 `confirmation === 'confirmed'` 才算成功并写入去重状态；未确认的响应会以 `PUBLISH_FAILED` 拒绝本次操作，不标记已发送。
 
 以下仅演示本地开发入口，不要填入生产 profile：
 
