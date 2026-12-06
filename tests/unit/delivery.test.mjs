@@ -157,6 +157,34 @@ test('PDF generation and upload failures reject without committing state', async
   }
 });
 
+test('text delivery never commits state for an unconfirmed OneBot response', async (t) => {
+  for (const [label, envelope] of [
+    ['async acceptance', { retcode: 0, status: 'async', data: { message_id: 1 } }],
+    ['null data', { retcode: 0, status: 'ok', data: null }],
+    ['missing data', { retcode: 0, status: 'ok' }],
+    ['non-integer retcode', { retcode: '0', status: 'ok', data: { message_id: 1 } }],
+  ]) {
+    await t.test(label, async (t) => {
+      const dir = await mkdtemp(join(tmpdir(), 'xhs-strict-'));
+      t.after(() => rm(dir, { recursive: true, force: true }));
+      const statePath = join(dir, 'state.json');
+      const config = normalizeConfig({ statePath, onebot: { groupId: 1 } });
+      let sendCalls = 0;
+      await assert.rejects(runDigest(config, {
+        fetchNotes: async () => [note()],
+        selectNotes: async (notes) => notes,
+        now: () => new Date('2026-12-05T12:00:00Z'),
+        onebotFetch: async () => {
+          sendCalls += 1;
+          return new Response(JSON.stringify(envelope), { status: 200, headers: { 'content-type': 'application/json' } });
+        },
+      }), { code: ErrorCodes.PUBLISH });
+      assert.equal(sendCalls, 1, label);
+      await assert.rejects(readFile(statePath, 'utf8'), { code: 'ENOENT' });
+    });
+  }
+});
+
 test('config defaults to text, validates mode and digest maps required PDF fields', () => {
   assert.equal(normalizeConfig().onebot.mode, 'text');
   const schema = Config['~standard'];

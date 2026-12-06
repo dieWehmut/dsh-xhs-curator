@@ -48,9 +48,10 @@ llm:
 ### text / pdf 投递
 
 - `text` 是默认模式，完全沿用 `lib/publisher.mjs` 的合并转发文本、分批评分和请求格式；该分支不加载共享包。
+- `text` 与共享包使用同一套 OneBot 响应校验：响应必须是带整数 `retcode` 的 JSON 对象且 `retcode` 为 `0`；`status` 为 `async`（异步受理，投递未确认，`ONEBOT_ASYNC_PENDING`）、缺少 `data` 或 `data` 为 `null`（`INVALID_ONEBOT_DATA`）、`retcode` 不是整数（`INVALID_RETCODE`）都会以 `PUBLISH_FAILED` 拒绝本次操作，不写入去重成功状态。
 - `pdf` 先把日报映射为 `{ title, source, generatedAt, items: [{ title, source, publishedAt, summary, url }] }`，再通过动态 `import('dsh-digest-delivery')` 调用 `renderPdfBuffer(digest)` 生成 Buffer，并把 `options.pdf` 连同网关、目标和超时交给 `deliverDigest(digest, options)`；不传递 `outputPath`。共享包负责实际 PDF 渲染和群/私聊上传；它不会自动安装，请在隔离环境审计并安装受信任版本。
 - 未发布共享包的本地开发可将 `DSH_DIGEST_DELIVERY_MODULE` 设为实现入口的 **本地 `file:` URL**（绝对路径请用 `pathToFileURL` 转换），仅 PDF 模式读取该变量。缺失或导出不符合约定时返回明确的 `PUBLISH_FAILED`；`text` 不受影响。文件 URL 指向的模块与 Host 同权限，不能使用不可信代码。
-- PDF 生成或上传失败会拒绝本次日报操作，不写入去重成功状态；重试可能重复已实际送达的内容。共享包的 `formatDigestText` 也作为接口契约检查项，但默认文本仍由本仓库原有 publisher 生成。
+- PDF 生成或上传失败同样拒绝本次日报操作，不写入去重成功状态；重试可能重复已实际送达的内容。共享包的 `formatDigestText` 也作为接口契约检查项，但默认文本仍由本仓库原有 publisher 生成。
 
 以下仅演示本地开发入口，不要填入生产 profile：
 

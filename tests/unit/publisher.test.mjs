@@ -110,7 +110,7 @@ test('constructor normalizes targets and base URL and validates runtime configur
   );
 });
 
-test('request sends OneBot HTTP JSON and returns data for ok and async statuses', async () => {
+test('request sends OneBot HTTP JSON and returns data for a synchronous ok status', async () => {
   const calls = [];
   const publisher = new OneBotPublisher({
     baseUrl: 'https://onebot.test/',
@@ -118,7 +118,7 @@ test('request sends OneBot HTTP JSON and returns data for ok and async statuses'
     groupId: 'group',
     fetch: async (url, options) => {
       calls.push({ url, options });
-      return reply({ status: calls.length === 1 ? 'ok' : 'async', data: { sequence: calls.length } });
+      return reply({ status: 'ok', data: { sequence: calls.length } });
     },
   });
 
@@ -223,6 +223,95 @@ test('request aborts a slow socket and wraps the timeout', async (t) => {
     assert.equal(error.cause.message, 'OneBot get_login_info 超时');
     return true;
   });
+});
+
+test('request rejects an async acceptance instead of reporting delivery', async () => {
+  const publisher = new OneBotPublisher({
+    groupId: 'group',
+    fetch: async () => reply({ status: 'async', data: { message_id: 7 } }),
+  });
+  await assert.rejects(publisher.request('send_group_forward_msg'), (error) => {
+    assert.ok(error instanceof XhsDigestError);
+    assert.equal(error.code, ErrorCodes.PUBLISH);
+    assert.equal(error.message, 'OneBot send_group_forward_msg 已被异步受理，投递未确认');
+    assert.deepEqual(error.details, { reason: 'ONEBOT_ASYNC_PENDING', retcode: 0, status: 'async' });
+    return true;
+  });
+});
+
+test('request rejects a success envelope without usable result data', async () => {
+  for (const [label, envelope] of [
+    ['missing data', { retcode: 0, status: 'ok' }],
+    ['null data', { retcode: 0, status: 'ok', data: null }],
+    ['undefined data', { retcode: 0, status: 'ok', data: undefined }],
+  ]) {
+    const publisher = new OneBotPublisher({
+      groupId: 'group',
+      fetch: async () => ({ ok: true, status: 200, json: async () => envelope }),
+    });
+    await assert.rejects(publisher.request('send_group_forward_msg'), (error) => {
+      assert.ok(error instanceof XhsDigestError, label);
+      assert.equal(error.code, ErrorCodes.PUBLISH, label);
+      assert.equal(error.message, 'OneBot send_group_forward_msg 成功但缺少结果 data', label);
+      assert.deepEqual(error.details, { reason: 'INVALID_ONEBOT_DATA', retcode: 0 }, label);
+      return true;
+    });
+  }
+});
+
+test('request rejects envelopes that are not an object with an integer retcode', async () => {
+  for (const [label, envelope] of [
+    ['null payload', null],
+    ['array payload', []],
+    ['string payload', 'ok'],
+    ['missing retcode', { status: 'ok', data: {} }],
+    ['string retcode', { retcode: '0', status: 'ok', data: {} }],
+    ['fractional retcode', { retcode: 0.5, status: 'ok', data: {} }],
+    ['unsafe retcode', { retcode: Number.MAX_SAFE_INTEGER + 2, status: 'ok', data: {} }],
+  ]) {
+    const publisher = new OneBotPublisher({
+      groupId: 'group',
+      fetch: async () => ({ ok: true, status: 200, json: async () => envelope }),
+    });
+    await assert.rejects(publisher.request('get_login_info'), (error) => {
+      assert.ok(error instanceof XhsDigestError, label);
+      assert.equal(error.code, ErrorCodes.PUBLISH, label);
+      if (label === 'null payload' || label === 'array payload' || label === 'string payload') {
+        assert.equal(error.message, 'OneBot get_login_info 响应不是 JSON 对象', label);
+        assert.deepEqual(error.details, { reason: 'INVALID_ONEBOT_RESPONSE' }, label);
+      } else {
+        assert.equal(error.message, 'OneBot get_login_info 响应缺少整数 retcode', label);
+        assert.deepEqual(error.details, { reason: 'INVALID_RETCODE' }, label);
+      }
+      return true;
+    });
+  }
+});
+
+test('request accepts an absent status and falsy-but-present result data', async () => {
+  const publisher = new OneBotPublisher({
+    userId: 'user',
+    fetch: async () => ({ ok: true, status: 200, json: async () => ({ retcode: 0, data: 0 }) }),
+  });
+  assert.equal(await publisher.request('get_login_info'), 0);
+});
+
+test('an unconfirmed OneBot response stops publishing before any batch is sent', async () => {
+  const calls = [];
+  const publisher = new OneBotPublisher({
+    groupId: 'group',
+    maxNodes: 1,
+    fetch: async (url) => {
+      calls.push(url);
+      return reply({ status: 'async', data: { message_id: 1 } });
+    },
+  });
+  await assert.rejects(publisher.publish(makeNotes(2)), (error) => {
+    assert.equal(error.code, ErrorCodes.PUBLISH);
+    assert.deepEqual(error.details, { reason: 'ONEBOT_ASYNC_PENDING', retcode: 0, status: 'async' });
+    return true;
+  });
+  assert.deepEqual(calls, ['http://127.0.0.1:3000/get_login_info']);
 });
 
 test('publish skips an empty digest without a health check or network request', async () => {
