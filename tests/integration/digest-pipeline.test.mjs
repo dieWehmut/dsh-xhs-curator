@@ -9,6 +9,12 @@ import { jsonBody, localServer as createLocalServer, memoryFetch, reply } from '
 import { testPdf } from '../helpers/pdf.mjs';
 import { temporaryDirectory } from '../helpers/temp.mjs';
 
+const sharedPackageOptions = () => ({
+  env: process.env.DSH_DIGEST_DELIVERY_MODULE
+    ? { DSH_DIGEST_DELIVERY_MODULE: process.env.DSH_DIGEST_DELIVERY_MODULE }
+    : {},
+});
+
 const NOTES = [
   { note_id: 'note-a', title: 'AI 编程实测', author: '作者甲', likes: 21, desc: '真实代码任务与耗时对比。', url: 'https://notes.test/a' },
   { note_id: 'note-b', title: '本地智能体实践', author: '作者乙', likes: 32, desc: '任务恢复与工具调用的踩坑记录。', url: 'https://notes.test/b' },
@@ -254,10 +260,11 @@ test('crawler stdin is closed and timeout reaps a hung child', { timeout: 4000 }
 
 test('PDF mode renders and uploads through the shared contract, retrying only transient responses', async (t) => {
   const directory = await temporaryDirectory(t);
+  const pdfHelperUrl = new URL('../helpers/pdf.mjs', import.meta.url).href;
   const modulePath = join(directory, 'delivery.mjs');
   await writeFile(modulePath, `
     import assert from 'node:assert/strict';
-    import { testPdf } from "file:///root/dsh%E5%B7%A5%E4%BD%9C%E5%8C%BA/dsh-xhs-curator/tests/helpers/pdf.mjs";
+    import { testPdf } from "${pdfHelperUrl}";
     export function formatDigestText(digest) { return digest.title; }
     export async function renderPdfBuffer(digest) {
       assert.equal(arguments.length, 1);
@@ -278,8 +285,7 @@ test('PDF mode renders and uploads through the shared contract, retrying only tr
     }
   `);
   const { pathToFileURL } = await import('node:url');
-  process.env.DSH_DIGEST_DELIVERY_MODULE = pathToFileURL(modulePath).href;
-  t.after(() => delete process.env.DSH_DIGEST_DELIVERY_MODULE);
+  const deliveryModuleUrl = pathToFileURL(modulePath).href;
   let attempts = 0;
   let uploadedPdf;
   const fetch = memoryFetch(async (request, response) => {
@@ -301,6 +307,7 @@ test('PDF mode renders and uploads through the shared contract, retrying only tr
     fetchNotes: async () => NOTES,
     selectNotes: async (notes) => notes,
     onebotFetch: fetch,
+    env: { DSH_DIGEST_DELIVERY_MODULE: deliveryModuleUrl },
     now: () => new Date('2026-12-06T08:00:00Z'),
   }).run();
   assert.equal(result.ok, true);
@@ -309,3 +316,69 @@ test('PDF mode renders and uploads through the shared contract, retrying only tr
   assert.deepEqual(uploadedPdf, testPdf());
   assert.equal(JSON.parse(await readFile(config.statePath, 'utf8')).sent.length, 3);
 });
+
+test('real shared PDF package posts a file and only then records dedupe', { skip: !process.env.DSH_DIGEST_DELIVERY_MODULE }, async (t) => {
+  const directory = await temporaryDirectory(t);
+  const requests = [];
+  const urls = {};
+  const fetch = globalThis.fetch;
+  urls.llm = { baseUrl: 'http://127.0.0.1' };
+  urls.qq = await localServer(t, async (request, response) => {
+    const body = await jsonBody(request);
+    requests.push({ url: request.url, headers: request.headers, body });
+    assert.equal(request.headers.authorization, 'Bearer local-onebot-token');
+    if (request.url === '/upload_group_file') {
+      const uri = body.file;
+      assert.ok(uri.startsWith('base64://'));
+      const pdf = Buffer.from(uri.slice('base64://'.length), 'base64');
+      assert.equal(pdf.subarray(0, 5).toString(), '%PDF-');
+      assert.ok(pdf.length > 10_000, 'the actual shared renderer produced a complete Chinese PDF');
+    }
+    reply(response, 200, { retcode: 0, status: 'ok', data: {} });
+  });
+  const config = normalizeConfig({
+    statePath: join(directory, 'state.json'),
+    onebot: { mode: 'pdf', baseUrl: urls.qq.baseUrl, groupId: 123456, token: 'local-onebot-token', retryDelayMs: 0 },
+  });
+  const run = () => createDigestService(config, {
+    fetchNotes: async () => NOTES,
+    selectNotes: async (notes) => notes,
+    onebotFetch: (url, init) => new URL(url).host === new URL(urls.qq.baseUrl).host
+      ? fetch(url, init)
+      : Promise.reject(new Error(`unexpected external request: ${url}`)),
+    ...sharedPackageOptions(),
+    now: () => new Date('2026-12-06T08:00:00Z'),
+  }).run();
+  assert.equal((await run()).ok, true);
+  assert.deepEqual(requests.map(({ url }) => url), ['/upload_group_file']);
+  assert.equal(requests[0].body.group_id, '123456');
+  assert.match(requests[0].body.name, /小红书精选日报-2026-12-06\.pdf$/);
+  assert.equal(JSON.parse(await readFile(config.statePath, 'utf8')).sent.length, 3);
+});
+
+for (const failure of ['reject', 'http']) {
+  test(`real shared PDF ${failure} is not committed as sent`, { skip: !process.env.DSH_DIGEST_DELIVERY_MODULE }, async (t) => {
+    const directory = await temporaryDirectory(t);
+    const urls = { llm: { baseUrl: 'http://127.0.0.1' } };
+    const fetch = globalThis.fetch;
+    urls.qq = await localServer(t, async (request, response) => {
+      await jsonBody(request);
+      if (failure === 'reject') reply(response, 200, { retcode: 1404, status: 'failed', message: 'local mock rejection' });
+      else reply(response, 503, { retcode: 503, status: 'failed', message: 'local mock outage' });
+    });
+    const config = normalizeConfig({
+      statePath: join(directory, 'state.json'),
+      onebot: { mode: 'pdf', baseUrl: urls.qq.baseUrl, groupId: 123456, maxAttempts: 2, retryDelayMs: 0 },
+    });
+    await assert.rejects(() => createDigestService(config, {
+      fetchNotes: async () => NOTES,
+      selectNotes: async (notes) => notes,
+      onebotFetch: (url, init) => new URL(url).host === new URL(urls.qq.baseUrl).host
+        ? fetch(url, init)
+        : Promise.reject(new Error(`unexpected external request: ${url}`)),
+      ...sharedPackageOptions(),
+      now: () => new Date('2026-12-06T08:00:00Z'),
+    }).run(), (error) => error.code === 'PUBLISH_FAILED');
+    await assert.rejects(readFile(config.statePath, 'utf8'), { code: 'ENOENT' });
+  });
+}

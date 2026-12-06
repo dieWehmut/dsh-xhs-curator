@@ -67,10 +67,11 @@ test('PDF mode renders a valid PDF Buffer and uploads it via shared delivery', a
   });
   t.after(() => rm(dir, { recursive: true, force: true }));
   t.mock.method(globalThis, 'fetch', fetch);
+  const pdfHelperUrl = new URL('../helpers/pdf.mjs', import.meta.url).href;
   await mockModule(t, `
     export function formatDigestText(digest) { return digest.title; }
     import assert from 'node:assert/strict';
-    import { testPdf } from "file:///root/dsh%E5%B7%A5%E4%BD%9C%E5%8C%BA/dsh-xhs-curator/tests/helpers/pdf.mjs";
+    import { testPdf } from "${pdfHelperUrl}";
     export function renderPdfBuffer(digest) { assert.equal(digest.title, '小红书精选日报 2026-12-05'); return testPdf(); }
     export async function deliverDigest(digest, options) {
       const pdf = options.pdf;

@@ -1,6 +1,6 @@
 {
   "name": "dsh-xhs-curator",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/dieWehmut/dsh-xhs-curator.git"
@@ -21,7 +21,8 @@
   },
   "files": [
     "index.js",
-    "lib/config.mjs", "lib/delivery.mjs",
+    "lib/config.mjs",
+    "lib/delivery.mjs",
     "lib/errors.mjs",
     "lib/fetch.py",
     "lib/host.mjs",

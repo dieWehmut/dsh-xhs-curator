@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 from collections.abc import Callable, Mapping
 from contextlib import contextmanager, redirect_stderr, redirect_stdout
+import inspect
 import json
 import math
 import os
@@ -171,6 +172,109 @@ def search_options(request: Mapping[str, Any]) -> tuple[int, int | float]:
     return note_time, delay
 
 
+AUTH_ERROR_CODES = frozenset({401, 403, 461, 300012})
+AUTH_ERROR_MARKERS = (
+    "cookie",
+    "登录",
+    "登陆",
+    "未登录",
+    "unauthorized",
+    "unauthenticated",
+    "authentication",
+)
+PARAMETER_ALIASES = {
+    "keyword": ("keyword", "query"),
+    "count": ("count", "per_keyword", "limit"),
+    "sort_type": ("sort_type_choice", "sort_type", "sortType"),
+    "note_time": ("note_time", "note_time_days", "time_range", "time_range_days"),
+}
+
+
+def is_auth_error(error: object = None, message: object = "") -> bool:
+    """Recognize explicit upstream auth signals, not arbitrary fetch failures."""
+    if isinstance(error, Mapping):
+        code = error.get("code", error.get("status"))
+        if code in AUTH_ERROR_CODES or str(code) in {str(value) for value in AUTH_ERROR_CODES}:
+            return True
+        if error.get("kind") == "auth" or error.get("error_kind") == "auth":
+            return True
+        return is_auth_error(message=error.get("message", message))
+    if error is not None:
+        code = getattr(error, "status_code", getattr(error, "status", None))
+        if code in AUTH_ERROR_CODES or str(code) in {str(value) for value in AUTH_ERROR_CODES}:
+            return True
+        if getattr(error, "kind", getattr(error, "error_kind", None)) == "auth":
+            return True
+        return is_auth_error(message=str(error))
+    # Older adapters only expose prose. Keep this fallback deliberately narrow.
+    text = str(message).casefold()
+    return any(marker in text for marker in AUTH_ERROR_MARKERS) or any(
+        re.search(rf"(?<![0-9]){code}(?![0-9])", text) for code in AUTH_ERROR_CODES
+    )
+
+
+def create_api(auth_class: type, api_class: type, cookie: dict[str, str]):
+    """Keep authentication, missing adapter and initialization failures distinct."""
+    try:
+        auth = auth_class.from_cookie(cookie)
+    except (TypeError, AttributeError) as exc:
+        raise XhsError(ADAPTER_UNAVAILABLE) from exc
+    except Exception as exc:
+        if isinstance(exc, ValueError) or is_auth_error(exc):
+            raise XhsError(COOKIE_INVALID) from exc
+        raise XhsError(FETCH_FAILED) from exc
+    try:
+        return api_class(auth)
+    except (TypeError, AttributeError) as exc:
+        raise XhsError(ADAPTER_UNAVAILABLE) from exc
+    except Exception as exc:
+        if is_auth_error(exc):
+            raise XhsError(COOKIE_INVALID) from exc
+        raise XhsError(FETCH_FAILED) from exc
+
+
+def search_some_note(api: object, keyword: str, request: Mapping[str, Any], note_time: int):
+    """Bind canonical parameters by name for current and older Spider_XHS APIs.
+
+    Inspect before calling: never retry a TypeError from inside a live request.
+    """
+    method = getattr(api, "search_some_note", None)
+    if not callable(method):
+        raise XhsError(ADAPTER_UNAVAILABLE)
+    try:
+        parameters = inspect.signature(method).parameters
+    except (TypeError, ValueError) as exc:
+        raise XhsError(ADAPTER_UNAVAILABLE) from exc
+    if any(parameter.kind == inspect.Parameter.VAR_KEYWORD for parameter in parameters.values()):
+        return method(
+            keyword,
+            int(request.get("per_keyword", 12)),
+            sort_type_choice=int(request.get("sort_type", 1)),
+            note_time=note_time,
+        )
+    values = {
+        "keyword": keyword,
+        "count": int(request.get("per_keyword", 12)),
+        "sort_type": int(request.get("sort_type", 1)),
+        "note_time": note_time,
+    }
+    args: list[Any] = []
+    kwargs: dict[str, Any] = {}
+    for name, parameter in parameters.items():
+        if parameter.kind in (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD):
+            continue
+        source = next((key for key, aliases in PARAMETER_ALIASES.items() if name in aliases), None)
+        if source is None:
+            if parameter.default is inspect.Parameter.empty:
+                raise XhsError(ADAPTER_UNAVAILABLE)
+            continue
+        if parameter.kind == inspect.Parameter.POSITIONAL_ONLY:
+            args.append(values[source])
+        else:
+            kwargs[name] = values[source]
+    return method(*args, **kwargs)
+
+
 def search_notes(
     request: Mapping[str, Any],
     *,
@@ -179,28 +283,25 @@ def search_notes(
     note_time, delay = search_options(request)
     auth_class, api_class = load_apis(str(request["vendor_dir"]))
     cookie = read_cookie(str(request["cookie_path"]))
-    try:
-        auth = auth_class.from_cookie(cookie)
-        api = api_class(auth)
-    except (ValueError, RuntimeError) as exc:
-        raise XhsError(COOKIE_INVALID) from exc
+    api = create_api(auth_class, api_class, cookie)
     notes: list[JSON] = []
     keywords = request["keywords"]
     for index, keyword in enumerate(keywords):
         try:
-            success, message, items = api.search_some_note(
-                keyword,
-                int(request.get("per_keyword", 12)),
-                sort_type_choice=int(request.get("sort_type", 1)),
-                note_time=note_time,
-            )
+            result = search_some_note(api, keyword, request, note_time)
+            if not isinstance(result, (tuple, list)) or len(result) != 3:
+                raise XhsError(FETCH_FAILED)
+            success, message, items = result
+            if success is not True:
+                raise XhsError(COOKIE_INVALID if is_auth_error(message=message) else FETCH_FAILED)
+            if items is not None and not isinstance(items, (list, tuple)):
+                raise XhsError(FETCH_FAILED)
+        except XhsError:
+            raise
         except Exception as exc:
+            if is_auth_error(exc):
+                raise XhsError(COOKIE_INVALID) from exc
             raise XhsError(FETCH_FAILED) from exc
-        if not success:
-            text = str(message).lower()
-            if any(marker in text for marker in ("登录", "cookie", "461", "300012")):
-                raise XhsError(COOKIE_INVALID)
-            raise XhsError(FETCH_FAILED)
         for item in items or []:
             if isinstance(item, Mapping) and (row := note_row(item, keyword)):
                 notes.append(row)

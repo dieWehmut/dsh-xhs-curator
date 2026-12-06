@@ -102,6 +102,80 @@ class FetchTests(unittest.TestCase):
         self.assertEqual(result[0]["url"], "https://www.xiaohongshu.com/explore/n1")
         self.assertNotIn("token", json.dumps(result))
 
+    def test_explicit_search_parameters_and_time_aliases(self) -> None:
+        calls = []
+
+        class ExplicitApi:
+            def __init__(self, auth: FakeAuth) -> None:
+                self.auth = auth
+
+            def search_some_note(
+                self, keyword: str, count: int, sort_type_choice: int, note_time: int
+            ) -> tuple[bool, str, list[object]]:
+                calls.append((keyword, count, sort_type_choice, note_time))
+                return True, "", []
+
+        with patch.object(fetch, "load_apis", return_value=(FakeAuth, ExplicitApi)):
+            self.assertEqual(fetch.search_notes(self.request()), [])
+        self.assertEqual(calls, [("AI", 2, 1, 2), ("Agent", 2, 1, 2)])
+
+        class OlderApi(ExplicitApi):
+            def search_some_note(
+                self, query: str, limit: int, sort_type: int, time_range_days: int
+            ) -> tuple[bool, str, list[object]]:
+                calls.append((query, limit, sort_type, time_range_days))
+                return True, "", []
+
+        calls.clear()
+        with patch.object(fetch, "load_apis", return_value=(FakeAuth, OlderApi)):
+            fetch.search_notes(self.request(keywords=["AI"]))
+        self.assertEqual(calls, [("AI", 2, 1, 2)])
+
+        class InternalTypeError(FakeApi):
+            def search_some_note(self, *args: object, **kwargs: object) -> object:
+                raise TypeError("one actual request failed")
+
+        with patch.object(fetch, "load_apis", return_value=(FakeAuth, InternalTypeError)):
+            with self.assertRaises(fetch.XhsError) as caught:
+                fetch.search_notes(self.request(keywords=["AI"]))
+            self.assertEqual(caught.exception.code, fetch.FETCH_FAILED)
+
+    def test_auth_and_adapter_initialization_are_not_conflated(self) -> None:
+        for failure, code in [
+            (ValueError("cookie is invalid"), fetch.COOKIE_INVALID),
+            (RuntimeError("401 unauthorized"), fetch.COOKIE_INVALID),
+            (RuntimeError("runtime helper failed"), fetch.FETCH_FAILED),
+            (TypeError("constructor changed"), fetch.ADAPTER_UNAVAILABLE),
+        ]:
+            class FailedAuth:
+                @classmethod
+                def from_cookie(cls, cookies: object) -> object:
+                    raise failure
+
+            with self.subTest(failure=failure), patch.object(
+                fetch, "load_apis", return_value=(FailedAuth, FakeApi)
+            ):
+                with self.assertRaises(fetch.XhsError) as caught:
+                    fetch.search_notes(self.request(keywords=["AI"]))
+                self.assertEqual(caught.exception.code, code)
+        for message, code in [
+            ("authentication required", fetch.COOKIE_INVALID),
+            ("登录已失效", fetch.COOKIE_INVALID),
+            ("461", fetch.COOKIE_INVALID),
+            ("rate limited, 4610 notes allowed", fetch.FETCH_FAILED),
+            ("network disconnected", fetch.FETCH_FAILED),
+        ]:
+            class FailedSearch(FakeApi):
+                def search_some_note(self, *args: object, **kwargs: object) -> object:
+                    return False, message, []
+
+            with self.subTest(message=message), patch.object(
+                fetch, "load_apis", return_value=(FakeAuth, FailedSearch)
+            ):
+                with self.assertRaises(fetch.XhsError) as caught:
+                    fetch.search_notes(self.request(keywords=["AI"]))
+                self.assertEqual(caught.exception.code, code)
+
     def test_bounds_before_adapter_or_cookie_access(self) -> None:
         with patch.object(fetch, "load_apis") as adapter:
             for changes in [
