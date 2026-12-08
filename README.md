@@ -51,11 +51,12 @@ llm:
 
 - `text` 是默认模式，完全沿用 `lib/publisher.mjs` 的合并转发文本、分批评分和请求格式；该分支不加载共享包。
 - `text` 与共享包使用同一套 OneBot 响应校验：响应必须是带整数 `retcode` 的 JSON 对象且 `retcode` 为 `0`；`status` 为 `async`（异步受理，投递未确认，`ONEBOT_ASYNC_PENDING`）、缺少 `data` 或 `data` 为 `null`（`INVALID_ONEBOT_DATA`）、`retcode` 不是整数（`INVALID_RETCODE`）都会以 `PUBLISH_FAILED` 拒绝本次操作，不写入去重成功状态。
-- `pdf` 先把日报映射为 `{ title, source, generatedAt, items: [{ title, source, publishedAt, summary, url }] }`，再通过动态 `import('dsh-digest-delivery')` 调用 `renderPdfBuffer(digest)` 生成 Buffer，并把 `options.pdf` 连同网关、目标和超时交给 `deliverDigest(digest, options)`；不传递 `outputPath`。共享包负责实际 PDF 渲染和群/私聊上传；它不会自动安装，请在隔离环境审计并安装受信任版本。
+- `pdf` 先把日报映射为 `{ title, source, generatedAt, items: [{ title, source, publishedAt, summary, url }] }`，再通过动态 `import('dsh-digest-delivery')` 调用 `renderPdfBuffer(digest)` 生成 Buffer，并把 `options.pdf` 连同网关、目标和超时交给 `deliverDigest(digest, options)`；不传递 `outputPath`。共享包负责实际 PDF 渲染和群/私聊上传；请显式安装受信任的 `dsh-digest-delivery@^0.2.0`，不能只看 npm 的退出码，必须检查共享包真实落盘且可导入。该可选 peer 未发布到 npm 公共 registry；本次使用经审计的 GitHub Release tarball。
 - 未发布共享包的本地开发可将 `DSH_DIGEST_DELIVERY_MODULE` 设为实现入口的 **本地 `file:` URL**（绝对路径请用 `pathToFileURL` 转换），仅 PDF 与 image 模式读取该变量。缺失或导出不符合约定时返回明确的 `PUBLISH_FAILED`；`text` 不受影响。文件 URL 指向的模块与 Host 同权限，不能使用不可信代码。
 - PDF 生成或上传失败同样拒绝本次日报操作，不写入去重成功状态；重试可能重复已实际送达的内容。共享包的 `formatDigestText` 也作为接口契约检查项，但默认文本仍由本仓库原有 publisher 生成。
 - `image` 只发 1 张图：先按 `cover`（字符串，或对象内的 `url_default` / `urlDefault` / `url` / `url_pre`；也接受 `coverUrl` / `cover_url`）取封面 URL，封面优先，没有封面时返回 `null`。
-- 封面下载复用本插件既有 fetcher（`onebot.fetch`，可注入）与 `onebot.timeoutMs` 超时：只接受 `http` / `https`，校验 `content-type` 为 `image/*` 且魔数是 PNG / JPEG / GIF / WebP 之一，上限 5 MiB。任何失败（无封面、下载失败、非图片、超限）都写日志并退回 `text` 模式投递，不会让整轮日报失败。
+- 封面下载复用本插件既有 fetcher（`onebot.fetch`，可注入）与 `onebot.timeoutMs` 超时：只接受 `http` / `https`，拒绝环回、私网、链路本地、云元数据与其它非公开地址，检查 DNS 返回的全部记录，并以 `manual` 模式逐跳校验重定向（最多 3 跳）；还校验 `content-type` 为 `image/*` 且魔数是 PNG / JPEG / GIF / WebP 之一，上限 5 MiB。任何失败（无封面、下载失败、非图片、超限）都写日志并退回 `text` 模式投递，不会让整轮日报失败。
+- 已知限制：Node 内置 fetch 不能把连接固定到此前审核的 IP，DNS 校验与实际连接之间仍有 TOCTOU / DNS rebinding 窗口。不要把它当作下载不可信 URL 的完整安全边界；只允许可信封面来源，并在外层网络策略限制出口。
 - 下载成功后调用 `deliverDigest(digest, { mode: 'image', image, imageFilename, imageText, imageTextMode, maxImageBytes })`：`imageWithText` 为 `true` 时把 `formatDigestText(digest)` 作为 `imageText` 传入，否则不传；`imageTextAttached` 为 `true` 时 `imageTextMode` 为 `attached`（文字作为图片前的 text segment，一次请求），否则为 `separate`（先发一条独立文本再发图，两次请求）。
 - `image` 的已读/去重语义与 `text` / `pdf` 完全一致：只有共享包返回 `ok === true` 且 `confirmation === 'confirmed'` 才算成功并写入去重状态；未确认的响应会以 `PUBLISH_FAILED` 拒绝本次操作，不标记已发送。
 

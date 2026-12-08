@@ -1,6 +1,6 @@
 {
   "name": "dsh-xhs-curator",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/dieWehmut/dsh-xhs-curator.git"
@@ -55,7 +55,7 @@
   },
   "peerDependencies": {
     "cordis": "^3.0.0",
-    "dsh-digest-delivery": "^0.1.0"
+    "dsh-digest-delivery": "^0.2.0"
   },
   "peerDependenciesMeta": {
     "cordis": {

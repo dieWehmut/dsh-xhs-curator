@@ -325,6 +325,7 @@ async function imageRun(t, { notes, onebot = {}, coverFetch, dependencies = {}, 
     fetchNotes: async () => notes,
     selectNotes: async (items) => items,
     onebotFetch: coverFetch,
+    coverLookup: async () => [{ address: '93.184.216.34', family: 4 }],
     ...dependencies,
   });
   return { result, statePath, dir };
@@ -459,6 +460,7 @@ test('image mode does not mark the digest as sent when the response is unconfirm
         fetchNotes: async () => [note({ cover: 'https://cdn.example.test/cover.png' })],
         selectNotes: async (items) => items,
         onebotFetch: async () => { calls += 1; return imageResponse(); },
+        coverLookup: async () => [{ address: '93.184.216.34', family: 4 }],
       }), { code: ErrorCodes.PUBLISH });
       assert.equal(calls, 1, label);
       await assert.rejects(readFile(statePath, 'utf8'), { code: 'ENOENT' });
@@ -482,7 +484,7 @@ test('image configuration defaults to false and requires booleans', () => {
 test('resolveCover prefers the cover field and only accepts http(s) URLs', () => {
   assert.equal(resolveCover(note({ cover: 'https://cdn.example.test/a.png' })), 'https://cdn.example.test/a.png');
   assert.equal(resolveCover(note({ cover: { url_default: 'https://cdn.example.test/b.png', url: 'https://cdn.example.test/c.png' } })), 'https://cdn.example.test/b.png');
-  assert.equal(resolveCover(note({ coverUrl: 'http://127.0.0.1:9/d.png' })), 'http://127.0.0.1:9/d.png');
+  assert.equal(resolveCover(note({ coverUrl: 'http://127.0.0.1:9/d.png' })), null);
   assert.equal(resolveCover(note({ cover_url: 'https://cdn.example.test/e.png' })), 'https://cdn.example.test/e.png');
   assert.equal(resolveCover(note({ cover: 'ftp://cdn.example.test/f.png' })), null);
   assert.equal(resolveCover(note({ cover: 'javascript:alert(1)' })), null);
@@ -495,18 +497,19 @@ test('resolveCover prefers the cover field and only accepts http(s) URLs', () =>
 test('downloadCover enforces protocol, content type, magic number and size', async () => {
   const warnings = [];
   const logger = { warn: (...args) => warnings.push(args.join(' ')) };
+  const lookup = async () => [{ address: '93.184.216.34', family: 4 }];
   assert.equal(await downloadCover('ftp://cdn.example.test/a.png', { logger }), null);
-  assert.equal(await downloadCover('https://cdn.example.test/a.png', { fetch: async () => new Response('x', { status: 500 }), logger }), null);
-  assert.equal(await downloadCover('https://cdn.example.test/a.png', { fetch: async () => new Response('<html>', { status: 200, headers: { 'content-type': 'text/html' } }), logger }), null);
-  assert.equal(await downloadCover('https://cdn.example.test/a.png', { fetch: async () => new Response(Buffer.from('nope'), { status: 200, headers: { 'content-type': 'image/png' } }), logger }), null);
+  assert.equal(await downloadCover('https://cdn.example.test/a.png', { fetch: async () => new Response('x', { status: 500 }), lookup, logger }), null);
+  assert.equal(await downloadCover('https://cdn.example.test/a.png', { fetch: async () => new Response('<html>', { status: 200, headers: { 'content-type': 'text/html' } }), lookup, logger }), null);
+  assert.equal(await downloadCover('https://cdn.example.test/a.png', { fetch: async () => new Response(Buffer.from('nope'), { status: 200, headers: { 'content-type': 'image/png' } }), lookup, logger }), null);
   const oversize = Buffer.concat([PNG_BYTES, Buffer.alloc(MAX_IMAGE_BYTES)]);
-  assert.equal(await downloadCover('https://cdn.example.test/a.png', { fetch: async () => new Response(oversize, { status: 200, headers: { 'content-type': 'image/png' } }), logger }), null);
-  assert.equal(await downloadCover('https://cdn.example.test/a.png', { fetch: async () => { throw new Error('network down'); }, logger }), null);
-  const ok = await downloadCover('https://cdn.example.test/a.png', { fetch: async () => imageResponse(), logger });
+  assert.equal(await downloadCover('https://cdn.example.test/a.png', { fetch: async () => new Response(oversize, { status: 200, headers: { 'content-type': 'image/png' } }), lookup, logger }), null);
+  assert.equal(await downloadCover('https://cdn.example.test/a.png', { fetch: async () => { throw new Error('network down'); }, lookup, logger }), null);
+  const ok = await downloadCover('https://cdn.example.test/a.png', { fetch: async () => imageResponse(), lookup, logger });
   assert.ok(Buffer.isBuffer(ok.image));
   assert.deepEqual(ok.image, PNG_BYTES);
   assert.equal(ok.ext, 'png');
-  const jpeg = await downloadCover('https://cdn.example.test/a.jpg', { fetch: async () => new Response(Buffer.from([0xff, 0xd8, 0xff, 0xe0]), { status: 200, headers: { 'content-type': 'image/jpeg' } }), logger });
+  const jpeg = await downloadCover('https://cdn.example.test/a.jpg', { fetch: async () => new Response(Buffer.from([0xff, 0xd8, 0xff, 0xe0]), { status: 200, headers: { 'content-type': 'image/jpeg' } }), lookup, logger });
   assert.equal(jpeg.ext, 'jpg');
   assert.equal(warnings.length, 6, warnings.join('|'));
 });
