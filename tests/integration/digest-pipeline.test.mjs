@@ -16,9 +16,9 @@ const sharedPackageOptions = () => ({
 });
 
 const NOTES = [
-  { note_id: 'note-a', title: 'AI 编程实测', author: '作者甲', likes: 21, desc: '真实代码任务与耗时对比。', url: 'https://notes.test/a' },
-  { note_id: 'note-b', title: '本地智能体实践', author: '作者乙', likes: 32, desc: '任务恢复与工具调用的踩坑记录。', url: 'https://notes.test/b' },
-  { note_id: 'note-c', title: '模型评测笔记', author: '作者丙', likes: 18, desc: '模型选择的质量与成本权衡。', url: 'https://notes.test/c' },
+  { note_id: 'note-a', title: 'AI 编程实测', author: '作者甲', likes: 21, desc: '真实代码任务与耗时对比。', url: 'https://notes.test/a', time: '2026-12-05T08:00:00Z' },
+  { note_id: 'note-b', title: '本地智能体实践', author: '作者乙', likes: 32, desc: '任务恢复与工具调用的踩坑记录。', url: 'https://notes.test/b', time: '2026-12-05T09:00:00Z' },
+  { note_id: 'note-c', title: '模型评测笔记', author: '作者丙', likes: 18, desc: '模型选择的质量与成本权衡。', url: 'https://notes.test/c', time: '2026-12-05T10:00:00Z' },
 ];
 
 async function localServer(t, handler) {

@@ -14,6 +14,10 @@ import { runDigest } from '../../lib/index.mjs';
 import { localServer, memoryFetch, reply } from '../helpers/http.mjs';
 import { testPdf } from '../helpers/pdf.mjs';
 
+// Other tests replace the module override; keep this one bound to its initial value.
+const sharedModulePromise = process.env[DELIVERY_MODULE_ENV]
+  ? import(process.env[DELIVERY_MODULE_ENV]) : null;
+
 function note(overrides = {}) {
   return {
     note_id: 'note-1', title: 'AI 编程', desc: '摘要', url: 'https://example.test/1',
@@ -267,12 +271,40 @@ test('retry cancellation and configuration are bounded', async () => {
   }
 });
 
-test('PDF maps author and derives missing publication time from the digest date', () => {
+test('PDF maps author and leaves missing publication time for the shared unknown placeholder', () => {
   const digest = createDigest([note({ source: undefined, author: '笔记作者', time: '' })], '2026-12-06', '2026-12-06T01:02:03Z');
   assert.equal(digest.generatedAt, '2026-12-06T01:02:03Z');
   assert.equal(digest.items[0].source, '笔记作者');
-  assert.equal(digest.items[0].publishedAt, '2026-12-06');
+  assert.equal(digest.items[0].publishedAt, undefined);
 });
+
+test('PDF preserves real publication times instead of deriving them from the digest date', () => {
+  for (const [publishedAt, field] of [
+    ['2026-12-04T10:20:30Z', 'time'],
+    ['2025-01-02T03:04:05Z', 'publishedAt'],
+  ]) {
+    const digest = createDigest([note({ time: '   ', publishedAt: undefined, [field]: publishedAt })],
+      '2026-12-06', '2026-12-06T01:02:03Z');
+    assert.equal(digest.items[0].publishedAt, publishedAt);
+    assert.notEqual(digest.items[0].publishedAt, '2026-12-06');
+  }
+});
+
+test('PDF displays unknown for missing, empty and blank publication times',
+  { skip: !sharedModulePromise }, async () => {
+    const { formatDigestText } = await sharedModulePromise;
+    const cases = [
+      { label: 'missing', overrides: { time: undefined, publishedAt: undefined } },
+      { label: 'empty', overrides: { time: '', publishedAt: undefined } },
+      { label: 'whitespace', overrides: { time: '  \t\n  ', publishedAt: undefined } },
+    ];
+    for (const { label, overrides } of cases) {
+      const digest = createDigest([note(overrides)], '2026-12-06', '2026-12-06T01:02:03Z');
+      const text = formatDigestText(digest);
+      assert.match(text, /发布时间：未知/, label);
+      assert.doesNotMatch(text, /发布时间：2026-12-06/, label);
+    }
+  });
 
 const PNG_BYTES = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x01, 0x02, 0x03]);
 
